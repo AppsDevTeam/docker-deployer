@@ -285,8 +285,11 @@ task('deploy:temp_release_clone', function () {
 	// Leftover of a failed deploy with the same number
 	run('rm -rf {{deploy_path_temp}}');
 
-	// First deploy: `current` and current/www must exist, so that the containers can start
-	run('if [ ! -L {{deploy_path}}/current ]; then {{bin/symlink}} {{release_path}} {{deploy_path}}/current; fi');
+	// First deploy: `current` and current/www must exist, so that the containers can start. Until the
+	// first publish the link follows the release being deployed - a failed first attempt left it on a
+	// release that never got built and the maintenance window of the next one ran its bin/console
+	// without vendor (eshop, 29.11.2026)
+	run('if [ ! -L {{deploy_path}}/current ] || [ -f {{deploy_path}}/.dep/current_placeholder ]; then {{bin/symlink}} {{release_path}} {{deploy_path}}/current && touch {{deploy_path}}/.dep/current_placeholder; fi');
 	run('if [ ! -d {{deploy_path}}/current/www ]; then mkdir {{deploy_path}}/current/www; fi');
 
 	run('mkdir -p {{deploy_path_temp}}');
@@ -783,7 +786,7 @@ task('deploy:publish_check', function () {
 // A published release does not need the deploy:pause mark - another publish passes only after
 // a new deploy
 task('app:publish_done', function () {
-	run('rm -f {{deploy_path}}/.dep/deploy.paused');
+	run('rm -f {{deploy_path}}/.dep/deploy.paused {{deploy_path}}/.dep/current_placeholder');
 })->hidden();
 
 // `make deploy` ends with deploy:pause and the lock is released by deploy:publish. A repeated
