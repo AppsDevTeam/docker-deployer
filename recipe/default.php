@@ -229,6 +229,7 @@ task('deploy:publish', [
 	'app:containers_up',
 	'app:check_extensions',
 	'deploy:symlink',
+	'app:first_publish_opcache',
 	'app:publish_done',
 	'deploy:unlock',
 	'app:crontab',
@@ -782,6 +783,19 @@ task('deploy:publish_check', function () {
 		throw error('Deploy of stage {{stage}} on {{alias}} did not finish (.dep/deploy.paused or the release symlink is missing) - run `make deploy` again.');
 	}
 });
+
+// First publish: `current` pointed at this very release since deploy:temp_release_clone, so the FPM
+// running since app:prepare served it while composer was still installing - with
+// opcache.validate_timestamps=0 it kept the half-written autoloader (Class "Nette\Neon\Neon" not
+// found, 500 on every request; kb main, 30.11.2026). The reset in _prepare runs before the install,
+// later releases get new paths and their own opcache keys. Before app:publish_done, which removes
+// the placeholder mark.
+task('app:first_publish_opcache', function () {
+	if (test('[ -f {{deploy_path}}/.dep/current_placeholder ]')) {
+		cd('{{release_path}}');
+		run('make _clear-opcache');
+	}
+})->hidden();
 
 // A published release does not need the deploy:pause mark - another publish passes only after
 // a new deploy
