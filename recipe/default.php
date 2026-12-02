@@ -345,10 +345,49 @@ task('app:build_images', function () {
 // In deploy:publish right before deploy:symlink, so that a changed compose (e.g. a new mount)
 // never runs over the old release. First deploy: app:prepare starts the containers. Removes the
 // preprod copy of app:preprod_up too (`--remove-orphans`).
-desc('Apply docker configuration');
+//
+// One host at a time (limit 1): on all hosts at once the recreated nginx/php were down everywhere
+// together and the proxy in front of the hosts answered 502 for 45 s (adt-dent s1+s2, 3.12.2026).
+// After a recreate the next host waits until nginx of this one answers again (not 502/504) and
+// then containers_up_settle seconds more: the proxy keeps a node that failed out of rotation for
+// its fail_timeout even after it is back (adt nginx-proxy: max_fails=3 fail_timeout=30s) - without
+// the pause it would count both nodes as down. Nothing recreated or the last host = no waiting.
+set('containers_up_settle', 30);
 task('app:containers_up', function () {
-	runVisible('if sudo -n -l /usr/local/bin/dupd >/dev/null 2>&1; then sudo -n dupd up; fi');
-});
+	$output = runVisible('if sudo -n -l /usr/local/bin/dupd >/dev/null 2>&1; then sudo -n dupd up; fi');
+	if (!preg_match('/\b(Recreated|Started)\b/', $output)) {
+		return;
+	}
+	waitForNginx();
+	$aliases = array_keys(Deployer::get()->hosts->all());
+	$settle = (int) get('containers_up_settle');
+	if ($settle > 0 && currentHost()->getAlias() !== end($aliases)) {
+		info("waiting {$settle} s for the proxy before the next host (containers_up_settle)");
+		sleep($settle);
+	}
+})->limit(1);
+
+// Up to 60 s until nginx of the project answers the live release with something else than 502/504
+// (php still starting). Without NGINX_PORT / PROJECT_URL there is nothing to ask. A timeout is
+// only a warning: the containers are already recreated, the deploy cannot go back from here.
+function waitForNginx(): void
+{
+	if (empty($_ENV['NGINX_PORT']) || empty($_ENV['PROJECT_URL'])) {
+		return;
+	}
+	$path = get('smoke_check_path');
+	$path = is_string($path) && str_starts_with($path, '/') ? $path : '/';
+	$curl = 'curl -s -o /dev/null -w "%{http_code}" --connect-timeout 2 --max-time 5'
+		. ' -H ' . escapeshellarg('Host: ' . smokeCheckHost($_ENV['PROJECT_URL']))
+		. ' -H "X-Forwarded-Proto: https"'
+		. ' ' . escapeshellarg('http://127.0.0.1:' . $_ENV['NGINX_PORT'] . $path);
+	$code = trim(run("for i in \$(seq 60); do code=\$($curl); case \$code in 000|502|504) sleep 1 ;; *) break ;; esac; done; echo \$code", timeout: 120));
+	if (in_array($code, ['000', '502', '504'], true)) {
+		warning("nginx of {{alias}} still answers $code 60 s after dupd up - see `sudo dupd logs nginx` / `sudo dupd logs php`");
+		return;
+	}
+	info("nginx after dupd up: $code");
+}
 
 // Preprod on the new image: dupd starts <preprod_service>-next from the image app:build_images just
 // built, the live service keeps the previous one until app:containers_up. The nginx of the project
