@@ -255,7 +255,9 @@ All deploy commands get `MAINTENANCE_BYPASS=1` as a make argument (a variable
 from the included `.env` would override the environment). A maintenance file
 found at the start of `app:migrations` is a leftover of a killed deploy and
 gets removed. When a deploy is killed in the middle, `make deploy-unlock`
-removes it (`deploy:unlock` on all hosts).
+removes it (`deploy:unlock` on all hosts), together with the maintenance flag of
+`dupd up` (docker-binaries >= 3.25: while it recreates the web of the project,
+nginx-proxy answers 503 with a maintenance page; `sudo dupd maintenance off`).
 
 What the project does with it (nothing happens in a project that ignores the
 file) - implemented by `handleMaintenance()` of

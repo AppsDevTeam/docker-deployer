@@ -719,9 +719,12 @@ function maintenanceOff(): void
 
 // A deploy killed in the middle of the migrations (Ctrl+C, lost connection) leaves the file and
 // the application unavailable - `make deploy-unlock`, which is run after a killed deploy anyway,
-// removes it. On all hosts, not once.
+// removes it. On all hosts, not once. The same for the flag of `dupd up` (docker-binaries >= 3.25,
+// nginx-proxy answers 503 for the project while it recreates the web): dupd removes it itself,
+// only a dupd killed with SIGKILL / OOM leaves it. Older dupd does not know the command.
 task('app:maintenance_off', function () {
 	run('rm -f {{maintenance_file}}');
+	run('if sudo -n -l /usr/local/bin/dupd >/dev/null 2>&1; then sudo -n dupd maintenance off 2>/dev/null || true; fi');
 })->hidden();
 after('deploy:unlock', 'app:maintenance_off');
 
