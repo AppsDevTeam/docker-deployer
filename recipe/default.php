@@ -313,10 +313,10 @@ task('deploy:temp_release_clone', function () {
 	run("rsync -a --delete {{project_folder}}/ $releasePathOriginal/");
 
 	// The docker configuration lives outside the release and outside deploy_path, so that it
-	// survives the symlink switch and does not get into the containers. It is applied by hand:
-	// cd {{project_root}}/docker && make docker-upd (root)
-	// docker/.make (adt/make downloaded by that root `make docker-upd`) is not in git and belongs
-	// to root - --delete could not remove it and the deploy failed with rsync exit code 23
+	// survives the symlink switch and does not get into the containers. It is applied by dupd
+	// (app:build_images, app:containers_up). docker/.make is not in git and on hosts from before dupd
+	// belongs to root (adt/make downloaded by root running `make docker-upd` there, which must not be
+	// done any more) - --delete could not remove it and the deploy failed with rsync exit code 23
 	run('rsync -a --delete --exclude=/{{docker_folder}}/.make {{docker_folder}} {{project_root}}/');
 
 	// composer.json and composer.lock for php/Dockerfile (install-composer-extensions). From the
@@ -331,7 +331,9 @@ task('deploy:temp_release_clone', function () {
 // application account. Detected through sudo (`sudo -l <cmd>` = the account may run it):
 // /usr/local/bin/dupd is a symlink into /root, so `command -v` fails for the account. The running
 // containers are not touched, they get the new image in deploy:publish (app:containers_up). A host
-// without dupd keeps the manual `make docker-upd` by root.
+// without dupd gets no images built - install adt/docker-binaries there. Root must not run make or
+// docker compose in ~/docker instead: the makefile, .env, compose files and .make/ belong to the
+// account, so root would execute code the account can change (privilege escalation).
 // After app:shared_storage, deploy:shared, app:release_temp and app:release_log: the validation refuses a bind
 // mount whose source does not exist (docker would create it as root), and on the first deploy of
 // a stage those tasks are what creates shared/{log,data,www/data,temp} and the storage dirs.
@@ -544,7 +546,8 @@ task('app:prepare', function () {
 	cd('{{release_path}}');
 
 	// First deploy: starts the containers through dupd; without dupd waits until somebody
-	// starts them - without a time limit
+	// starts them (root: `dupd -u <account> up` once docker-binaries is installed, never make or
+	// docker compose in ~/docker) - without a time limit
 	run('if [ "$(sudo container-running php)" != "true" ]; then'
 		. ' if sudo -n -l /usr/local/bin/dupd >/dev/null 2>&1; then sudo -n dupd up; else echo "Run the containers to continue."; fi;'
 		. ' while [ "$(sudo container-running php)" != "true" ]; do sleep 1; done; sleep 10;'
