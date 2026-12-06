@@ -143,8 +143,13 @@ and kept a failed one out for its `fail_timeout`). The first deploy starts the c
 `app:prepare`. dupd validates the compose configuration first (no privileged,
 host namespaces, capabilities, foreign mounts, networks or image names; services
 with bind mounts run under the UID of the account with no-new-privileges), so
-nobody has to run `make docker-upd` as root anymore. A host without dupd keeps
-the old behaviour: the containers are started and recreated by root by hand.
+nobody has to run `make docker-upd` as root anymore - and nobody may: `~/docker`
+(makefile, `.env`, compose files, `.make/`) belongs to the project account, so root
+running make or `docker compose` there executes code the account can change
+(privilege escalation; the stage check of adt/make >= 1.6 refuses `docker-*` outside
+local and ci, but only after make has parsed those files). A host without dupd gets
+no images built and the first deploy waits until the containers run - install
+adt/docker-binaries there (root acting for a project: `dupd -u <account> up`).
 
 Preprod on the new image (since 1.21, dupd of docker-binaries >= 3.22): after
 `app:prepare` the recipe starts `php-next`, a copy of the `php` service from the
