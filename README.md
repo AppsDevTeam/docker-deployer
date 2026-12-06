@@ -136,11 +136,10 @@ shared dirs exist - the validation refuses a missing bind source) and
 `deploy:publish` applies the deployed `docker/` right before the symlink switch
 (`sudo dupd up` - `docker compose up` that recreates only the services whose
 image or configuration changed) one host at a time, since 1.30: after a recreate
-the next host waits until nginx of the previous one answers again and then
-`containers_up_settle` seconds (default 30, the `fail_timeout` of the adt
-nginx-proxy; `0` = no pause), so the proxy in front of the hosts always has a live
-node - on all hosts at once it answered 502 until the nodes came back and their
-`fail_timeout` ran out. The first deploy starts the containers in
+the next host waits until nginx of the previous one answers again, plus
+`containers_up_settle` seconds (default 0 since 1.32 - the adt nginx-proxy sends every
+host to its own containers only; 30 before, when it spread requests over both hosts
+and kept a failed one out for its `fail_timeout`). The first deploy starts the containers in
 `app:prepare`. dupd validates the compose configuration first (no privileged,
 host namespaces, capabilities, foreign mounts, networks or image names; services
 with bind mounts run under the UID of the account with no-new-privileges), so

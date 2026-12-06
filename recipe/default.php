@@ -346,13 +346,13 @@ task('app:build_images', function () {
 // never runs over the old release. First deploy: app:prepare starts the containers. Removes the
 // preprod copy of app:preprod_up too (`--remove-orphans`).
 //
-// One host at a time (limit 1): on all hosts at once the recreated nginx/php were down everywhere
-// together and the proxy in front of the hosts answered 502 for 45 s (adt-dent s1+s2, 3.12.2026).
-// After a recreate the next host waits until nginx of this one answers again (not 502/504) and
-// then containers_up_settle seconds more: the proxy keeps a node that failed out of rotation for
-// its fail_timeout even after it is back (adt nginx-proxy: max_fails=3 fail_timeout=30s) - without
-// the pause it would count both nodes as down. Nothing recreated or the last host = no waiting.
-set('containers_up_settle', 30);
+// One host at a time (limit 1): after a recreate the next host waits until nginx of this one
+// answers again (not 502/504), so a host that takes over the floating IP meanwhile does not serve
+// half-started containers. containers_up_settle = seconds more on top. 0 since the adt nginx-proxy
+// sends every host to its own containers only (no node to fall out of rotation; until 12/2026 it
+// spread requests over both hosts and kept a failed one out for fail_timeout 30 s). Nothing
+// recreated or the last host = no waiting.
+set('containers_up_settle', 0);
 task('app:containers_up', function () {
 	$output = runVisible('if sudo -n -l /usr/local/bin/dupd >/dev/null 2>&1; then sudo -n dupd up; fi');
 	if (!preg_match('/\b(Recreated|Started)\b/', $output)) {
