@@ -224,7 +224,9 @@ Files and servers:
   deploy root, which the containers mount writable, into `~/release_logs/<N>`
   (`release_log_archive`): the application cannot change or delete it any more and it
   stays `release_log_keep_days` days (default 30) after the move; `0` deletes it with the
-  release as before. The logs of the releases still kept (`current` and the older ones
+  release as before. `app:release_log_cleanup` runs in `deploy:publish` and after a rollback,
+  not in `deploy:failed` - the log of a failed deploy is archived at the next successful
+  publish. The logs of the releases still kept (`current` and the older ones
   for a rollback) stay writable for the application - the account and the containers have
   the same UID, only shipping the logs off the host (stderr of adt/error-logger to Loki)
   protects them from it.
@@ -234,7 +236,10 @@ Files and servers:
   that really needs its script is allowed in `package.json` of the project
   (`"dependenciesMeta": {"<package>": {"built": true}}`) - and `YARN_ENABLE_IMMUTABLE_INSTALLS=true`
   - exactly the lockfile from git, a `yarn.lock` out of sync with `package.json` (or in an older
-  format Yarn would convert) fails `deploy:build`. `set('yarn_env', [])` keeps the settings of the
+  format Yarn would convert) fails `deploy:build`. The wrapper runs Yarn 4, which converts a
+  lockfile of format 8 or older to 10 - such a project runs `yarn install` locally and commits
+  `yarn.lock` before its first deploy with ≥ 1.34 (`yarn3` with a lockfile of format 6 is native
+  for Yarn 3 and passes). `set('yarn_env', [])` keeps the settings of the
   project. docker-binaries ≥ 3.26 also mounts only the release and the Yarn cache (`~/.yarn`) into
   the container, not the whole home with `~/.ssh` and the `.env` files.
 - A deployment created by Deployer 6 is converted by `deploy:v6_compat`
