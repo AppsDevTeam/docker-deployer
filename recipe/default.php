@@ -766,36 +766,57 @@ task('app:check_built', function () {
 
 // A release failing every request (missing vendor, broken .env, an error in Bootstrap) fails before
 // Tracy runs: nothing dedupes the error and it would show only after publish. One request to the
-// preprod of every host (the running nginx serves release/www for X-Forwarded-Port: 4434, through
-// the preprod copy of app:preprod_up when the nginx config of the project routes it there), after the
-// migrations the new code may need; a failure stops the deploy before deploy:pause, so make
-// deploy-publish refuses the release. Passes on 2xx, 3xx, 401 and 403 (smokeCheckFailure()).
-// false = off, otherwise the path requested - a project whose `/` is not public and answers
-// something else than 401/403 points it at a public page.
+// preprod of every host after the migrations the new code may need; a failure stops the deploy before
+// deploy:pause, so make deploy-publish refuses the release. Passes on 2xx, 3xx, 401 and 403
+// (smokeCheckFailure()). false = off, otherwise the path requested - a project whose `/` is not public
+// and answers something else than 401/403 points it at a public page.
+//
+// Where: NGINX_PREPROD_PORT (adt/recipes with the preprod port: port 4434 of the nginx container on
+// 127.0.0.1 of the host always serves release/www through php-next, no header). Without it the
+// legacy way - NGINX_PORT with X-Forwarded-Port: 4434, which the nginx of the sandbox and of older
+// recipes routes to release/www. The recipe with the preprod port takes the header only from the edge
+// proxy (anybody could switch to the unpublished release with it), the legacy way would ask the live
+// release there - a project whose deployed nginx listens on 4434 must set NGINX_PREPROD_PORT.
 //
 // Every curl error fails, "connection refused" included: the containers run since app:prepare,
 // which starts them on the first deploy (dupd up) or waits until somebody does - so nothing
-// listening means a wrong NGINX_PORT or a dead nginx container, never "first deploy".
+// listening means a wrong port or a dead nginx container, never "first deploy". Except the
+// preprod port on the first deploy that adds it: `dupd up` publishes it only in deploy:publish, the
+// nginx container from before answers the legacy way - used when a probe file proves it routes the
+// header to this release.
 set('smoke_check_path', '/');
 task('app:smoke_check', function () {
 	$path = get('smoke_check_path');
-	if ($path === false || $path === 'false' || empty($_ENV['NGINX_PORT']) || empty($_ENV['PROJECT_URL'])) {
-		warning('Smoke check of preprod skipped (smoke_check_path false, or NGINX_PORT / PROJECT_URL not set)');
+	$preprodPort = $_ENV['NGINX_PREPROD_PORT'] ?? '';
+	$nginxPort = $_ENV['NGINX_PORT'] ?? '';
+	if ($path === false || $path === 'false' || ($preprodPort === '' && $nginxPort === '') || empty($_ENV['PROJECT_URL'])) {
+		warning('Smoke check of preprod skipped (smoke_check_path false, or NGINX_PREPROD_PORT / NGINX_PORT / PROJECT_URL not set)');
 		return;
 	}
-	$url = 'http://127.0.0.1:' . $_ENV['NGINX_PORT'] . $path;
 	$host = smokeCheckHost($_ENV['PROJECT_URL']);
-	// `; echo` - run() throws on a non-zero exit and the exit code of curl is what tells the cases apart
-	$result = trim(run('curl -s -o /dev/null -w "%{http_code}" --connect-timeout 10 --max-time 60'
-		. ' -H ' . escapeshellarg('Host: ' . $host)
-		. ' -H "X-Forwarded-Port: 4434" -H "X-Forwarded-Proto: https"'
-		. ' ' . escapeshellarg($url) . '; echo " $?"'));
-	[$code, $exit] = array_pad(preg_split('/\s+/', $result), 2, '');
 	$skip = 'Skip the check: DEP_ARGS="-o smoke_check_path=false"';
+	if ($preprodPort === '' && test("grep -rqsE '^[[:space:]]*listen[[:space:]]+4434' {{project_root}}/{{docker_folder}}/nginx")) {
+		throw error("nginx of the project listens on 4434 (adt/recipes with the preprod port) and takes X-Forwarded-Port only from the edge proxy -"
+			. " the smoke check through NGINX_PORT would ask the live release. Set NGINX_PREPROD_PORT in config/docker/.env.{{stage}}"
+			. " and publish it in config/docker/docker-compose.{{stage}}.yml (\"127.0.0.1:\${NGINX_PREPROD_PORT}:4434\"). $skip");
+	}
+	$legacy = $preprodPort === '';
+	$port = $legacy ? $nginxPort : $preprodPort;
+	$portName = $legacy ? 'NGINX_PORT' : 'NGINX_PREPROD_PORT';
+	$url = "http://127.0.0.1:$port$path";
+	[$code, $exit] = array_pad(preg_split('/\s+/', trim(run(smokeCheckCurl($url, $host, $legacy)))), 2, '');
+	// 7 = refused (port not published yet), 52/56 = published by docker-proxy, nothing listens behind it
+	if (!$legacy && in_array($exit, ['7', '52', '56'], true) && $nginxPort !== '' && legacyPreprodRouted($nginxPort, $host)) {
+		warning("Nothing listens on NGINX_PREPROD_PORT $preprodPort of {{alias}} yet, the running nginx still routes X-Forwarded-Port: 4434"
+			. " to the release - checked the legacy way on NGINX_PORT. dupd up in deploy:publish publishes the port.");
+		$url = "http://127.0.0.1:$nginxPort$path";
+		$portName = 'NGINX_PORT';
+		[$code, $exit] = array_pad(preg_split('/\s+/', trim(run(smokeCheckCurl($url, $host, true)))), 2, '');
+	}
 	$failure = smokeCheckFailure($code, $exit);
 	if ($failure === 'curl' && $exit === '7') {
-		throw error("Nothing listens on $url of {{alias}} - wrong NGINX_PORT, or the nginx container"
-			. " {$_ENV['PROJECT_NAME']}_nginx is not running (sudo dupd up). $skip");
+		throw error("Nothing listens on $url of {{alias}} - wrong $portName, the port is missing in ports: of config/docker/docker-compose.{{stage}}.yml,"
+			. " or the nginx container {$_ENV['PROJECT_NAME']}_nginx is not running (sudo dupd up). $skip");
 	}
 	if ($failure === 'curl') {
 		throw error("Smoke check of preprod on {{alias}} failed: curl exit $exit (28 = timeout) on $url - see `sudo dupd logs nginx` / `sudo dupd logs php-next` (preprod) or `php` without preprod");
@@ -807,6 +828,23 @@ task('app:smoke_check', function () {
 	}
 	info("preprod $path: $code");
 })->hidden();
+
+// The running nginx serves this release for X-Forwarded-Port: 4434 from the host: a static file
+// only the release has answers 200. nginx of adt/recipes with the preprod port ignores the header and
+// answers from current/www (404).
+function legacyPreprodRouted(string $nginxPort, string $host): bool
+{
+	$file = 'smoke-check-' . bin2hex(random_bytes(8)) . '.txt';
+	run("echo ok > {{release_path}}/www/$file");
+	try {
+		$code = trim(run('curl -s -o /dev/null -w "%{http_code}" --connect-timeout 10 --max-time 30'
+			. ' -H ' . escapeshellarg('Host: ' . $host) . ' -H "X-Forwarded-Port: 4434"'
+			. ' ' . escapeshellarg("http://127.0.0.1:$nginxPort/$file") . ' || true'));
+	} finally {
+		run("rm -f {{release_path}}/www/$file");
+	}
+	return $code === '200';
+}
 
 task('deploy:pause', function () {
 	// Mark for app:unlock_own and deploy:publish_check - the deploy finished and keeps the lock

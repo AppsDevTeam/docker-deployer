@@ -95,18 +95,27 @@ for hours or a deploy waiting for `[y/N]` keep their lock (before 1.18 a second
 deploy removed it after an hour, then the maintenance file in the middle of the
 DDL). The lock of a running or killed deploy stays - `make deploy-unlock`.
 
-After the migrations `deploy:finish` requests the preprod of every host (`curl` on
-`127.0.0.1:$NGINX_PORT` with `Host:` the first domain of `PROJECT_URL` (a comma-separated list of
-several, as the TLS certificate of adt/make takes it - since 1.26, before the whole list went into the
-header and a multi-tenant front controller answered 404) and `X-Forwarded-Port: 4434`, so the running
-nginx serves `release/www`). It passes on 2xx, 3xx, 401 and 403 (a homepage behind a login or
+After the migrations `deploy:finish` requests the preprod of every host: `curl` on
+`127.0.0.1:$NGINX_PREPROD_PORT` - port 4434 of the nginx container of adt/recipes with the preprod
+port, which always serves `release/www` through `php-next`, no header needed. Without
+`NGINX_PREPROD_PORT` the legacy way: `127.0.0.1:$NGINX_PORT` with `X-Forwarded-Port: 4434`, which the
+nginx of the sandbox and of older recipes routes to `release/www`. The recipe with the preprod port takes
+`X-Forwarded-*` only from the edge proxy (anybody could switch to the unpublished release with it), so the
+legacy way would ask the live release there: a project whose deployed nginx config listens on 4434
+without `NGINX_PREPROD_PORT` fails the deploy. On the first deploy that adds the port nothing listens on
+it yet (`dupd up` in `deploy:publish` publishes it); the running nginx from before is then checked the
+legacy way, but only when a probe file written into the release answers 200 through it - otherwise
+the deploy fails (wrong port, port missing in `ports:`). Both send `Host:` the first domain of
+`PROJECT_URL` (a comma-separated list of several, as the TLS certificate of adt/make takes it - since
+1.26, before the whole list went into the header and a multi-tenant front controller answered 404).
+It passes on 2xx, 3xx, 401 and 403 (a homepage behind a login or
 an IP allowlist still proves the release boots); any other status - 404 included, since 1.20,
 before only 5xx - fails the deploy before `deploy:pause`, so a release that fails every request
 (missing vendor, broken `.env`, an error in Bootstrap - before Tracy, nothing dedupes it) cannot be
-published (`recipe/smoke_check.php`, test `php tests/smoke_check.php`). Every curl error fails too: connection refused (wrong `NGINX_PORT`, nginx container
+published (`recipe/smoke_check.php`, test `php tests/smoke_check.php`). Every curl error fails too: connection refused (wrong port, nginx container
 down), timeout (exit 28), empty reply, reset ... The containers always run by then - `app:prepare`
 starts them on the first deploy (or waits until somebody does) - so "nothing listens" is never
-expected; up to 1.19 a refused connection was meant to only warn on the first deploy, but the
+expected (except the new preprod port above); up to 1.19 a refused connection was meant to only warn on the first deploy, but the
 `current` it checked for already existed (`deploy:temp_release_clone` creates it), so it never did.
 `set('smoke_check_path', '/login');` in `deploy.php` changes the path (a project whose `/` answers
 e.g. 404 points it at a public page), `false` turns it off; for a single deploy `DEP_ARGS="-o smoke_check_path=false"`.
@@ -192,6 +201,8 @@ Env (`config/.env.skeleton`, `config/.env.common`, `config/.env.<stage>`, `confi
 | `DEPLOY_HOSTS` | comma-separated hosts of the stage, migrations run on the first one |
 | `DEPLOY_JUMP` | optional `ci-<repo>@<host>` for a stage behind a jump host (VMs behind a host); read by the CI component adt/ci >= 2.7, which writes `ProxyJump` for every `DEPLOY_HOSTS` entry into `~/.ssh/config` (`bin/dep` mounts it). Not used by the recipe itself |
 | `GLUSTERFS_APP_ROOT` | optional root of `data/` and `www/data/` shared by all hosts; empty = `shared/` on each host |
+| `NGINX_PORT` | host port of nginx (`127.0.0.1`): the wait for nginx after `dupd up`, the legacy smoke check of preprod |
+| `NGINX_PREPROD_PORT` | host port of the preprod port 4434 of nginx (`127.0.0.1`, adt/recipes with the preprod port): the smoke check of preprod |
 
 Makefile targets:
 

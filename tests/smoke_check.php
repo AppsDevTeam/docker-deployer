@@ -1,10 +1,12 @@
 <?php
 
-// php tests/smoke_check.php - smokeCheckFailure() over http codes and curl exit codes
+// php tests/smoke_check.php - smokeCheckFailure() over http codes and curl exit codes, smokeCheckHost(),
+// smokeCheckCurl()
 
 require __DIR__ . '/../recipe/smoke_check.php';
 
 use function Deployer\smokeCheckFailure;
+use function Deployer\smokeCheckCurl;
 use function Deployer\smokeCheckHost;
 
 $cases = [
@@ -52,5 +54,19 @@ foreach ($hosts as $projectUrl => $expected) {
 	$ok = $result === $expected;
 	$failed += $ok ? 0 : 1;
 	printf("%s %-50s %s\n", $ok ? 'OK  ' : 'FAIL', "host of $projectUrl", $result);
+}
+
+// curl of the smoke check: the preprod port without the proxy headers, the legacy way with them
+$curls = [
+	'preprod port' => [smokeCheckCurl('http://127.0.0.1:9146/', 'a.cz', false), [
+		"-H 'Host: a.cz'", "'http://127.0.0.1:9146/'", '; echo " $?"'], ['X-Forwarded']],
+	'legacy' => [smokeCheckCurl('http://127.0.0.1:9145/login', 'a.cz', true), [
+		'-H "X-Forwarded-Port: 4434"', '-H "X-Forwarded-Proto: https"', "'http://127.0.0.1:9145/login'"], []],
+];
+foreach ($curls as $name => [$command, $contains, $absent]) {
+	$ok = array_filter($contains, fn($s) => !str_contains($command, $s)) === []
+		&& array_filter($absent, fn($s) => str_contains($command, $s)) === [];
+	$failed += $ok ? 0 : 1;
+	printf("%s %-50s %s\n", $ok ? 'OK  ' : 'FAIL', "curl $name", $command);
 }
 exit($failed ? 1 : 0);
