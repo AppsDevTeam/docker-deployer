@@ -528,8 +528,31 @@ task('app:release_log', fn () => linkReleaseDir('log', get('release_log_root')))
 desc('Remove temp of deleted releases');
 task('app:release_temp_cleanup', fn () => cleanupReleaseDirs('temp', get('release_temp_root')));
 
-desc('Remove logs of deleted releases');
-task('app:release_log_cleanup', fn () => cleanupReleaseDirs('log', get('release_log_root')));
+// The log of a deleted release (keep_releases) or of a failed deploy is not deleted but moved out of
+// deploy_path, which the containers mount writable, into release_log_archive: the application can
+// no longer change or delete it there, and it stays release_log_keep_days days after the move (mtime
+// of the moved dir, touched on the move). 0 = deleted together with its release, as before 1.34.
+set('release_log_archive', '{{project_root}}/release_logs');
+set('release_log_keep_days', 30);
+
+desc('Archive logs of deleted releases');
+task('app:release_log_cleanup', function () {
+	$days = (int) get('release_log_keep_days');
+	if ($days <= 0) {
+		cleanupReleaseDirs('log', get('release_log_root'));
+		return;
+	}
+	try {
+		// Absolute path first: {{project_root}} starts with ~, which does not expand inside quotes
+		run('mkdir -p {{release_log_archive}} && archive=$(cd {{release_log_archive}} && pwd) && cd {{release_log_root}}'
+			. ' && for dir in *; do [ -d "$dir" ] && [ ! -d {{deploy_path}}/releases/"$dir" ] || continue;'
+			. ' dest="$archive/$dir"; [ ! -e "$dest" ] || dest="$dest.$(date +%s)";'
+			. ' mv "$dir" "$dest" && touch "$dest"; done; true');
+		run("find {{release_log_archive}} -mindepth 1 -maxdepth 1 -type d -mtime +$days -exec rm -rf {} +");
+	} catch (\Throwable $e) {
+		warning('Archiving the logs of old releases failed: ' . $e->getMessage());
+	}
+});
 
 // Rollback switches `current` to the previous release with its own temp. The cache is deleted
 // anyway: it was created before a newer release ran its migrations, Nette rebuilds it.
@@ -540,6 +563,27 @@ task('app:rollback_temp', function () {
 after('rollback', 'app:rollback_temp');
 after('rollback', 'app:release_temp_cleanup');
 after('rollback', 'app:release_log_cleanup');
+
+// Environment of `yarn install` / `yarn build` in make _prepare. yarn of adt/docker-binaries >= 3.26
+// passes these into its container and they win over .yarnrc.yml of the project (older yarn ignores
+// them). No install scripts of npm packages: one compromised package would otherwise run its code on
+// every host of the stage - a package that really needs its script is allowed in package.json of the
+// project (dependenciesMeta.<package>.built: true). Immutable: exactly the lockfile from git, one out
+// of sync with package.json fails the deploy instead of resolving new versions on the server.
+// [] = the settings of the project.
+set('yarn_env', ['YARN_ENABLE_SCRIPTS' => 'false', 'YARN_ENABLE_IMMUTABLE_INSTALLS' => 'true']);
+
+function yarnEnv(): string
+{
+	$env = '';
+	foreach (get('yarn_env') as $name => $value) {
+		if (!preg_match('/^YARN_[A-Z0-9_]+$/', $name)) {
+			throw error("yarn_env: invalid variable name $name");
+		}
+		$env .= $name . '=' . escapeshellarg(is_bool($value) ? var_export($value, true) : (string) $value) . ' ';
+	}
+	return $env;
+}
 
 desc('Get the application ready');
 task('app:prepare', function () {
@@ -560,7 +604,7 @@ task('app:prepare', function () {
 	// Without the extension check (adt/make CHECK_EXTENSIONS): it runs `php` in the running
 	// container, which is still the previous image - the one just built by dupd starts in
 	// deploy:publish (app:containers_up). app:check_extensions checks right after that.
-	runVisible('make _prepare CHECK_EXTENSIONS=0');
+	runVisible(yarnEnv() . 'make _prepare CHECK_EXTENSIONS=0');
 
 	writeTracySystemInfo();
 

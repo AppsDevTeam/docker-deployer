@@ -218,8 +218,25 @@ Files and servers:
 - `temp/` and `log/` are per release under `shared/temp/releases/<N>` and
   `shared/log/releases/<N>` (≥ 1.27): the log of `current` holds only the errors of
   the published release, the preprod (`php-next`) writes into the log of the new
-  one. Both are deleted together with their release (`keep_releases`); the files
+  one. The temp is deleted together with its release (`keep_releases`); the files
   of `shared/log` from before 1.27 stay as they are.
+- The log of a deleted release (or of a failed deploy) is moved (≥ 1.34) out of the
+  deploy root, which the containers mount writable, into `~/release_logs/<N>`
+  (`release_log_archive`): the application cannot change or delete it any more and it
+  stays `release_log_keep_days` days (default 30) after the move; `0` deletes it with the
+  release as before. The logs of the releases still kept (`current` and the older ones
+  for a rollback) stay writable for the application - the account and the containers have
+  the same UID, only shipping the logs off the host (stderr of adt/error-logger to Loki)
+  protects them from it.
+- `yarn install` and `yarn build` in `make _prepare` run with `yarn_env` (≥ 1.34, yarn of
+  adt/docker-binaries ≥ 3.26 passes it into its container, over `.yarnrc.yml` of the project):
+  `YARN_ENABLE_SCRIPTS=false` - no install scripts of npm packages on the servers, a package
+  that really needs its script is allowed in `package.json` of the project
+  (`"dependenciesMeta": {"<package>": {"built": true}}`) - and `YARN_ENABLE_IMMUTABLE_INSTALLS=true`
+  - exactly the lockfile from git, a `yarn.lock` out of sync with `package.json` (or in an older
+  format Yarn would convert) fails `deploy:build`. `set('yarn_env', [])` keeps the settings of the
+  project. docker-binaries ≥ 3.26 also mounts only the release and the Yarn cache (`~/.yarn`) into
+  the container, not the whole home with `~/.ssh` and the `.env` files.
 - A deployment created by Deployer 6 is converted by `deploy:v6_compat`
   automatically.
 - Long commands (`make _prepare`, migrations) have no timeout.
