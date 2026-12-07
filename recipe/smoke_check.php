@@ -35,3 +35,17 @@ function smokeCheckHost(string $projectUrl): string
 {
 	return trim(explode(',', $projectUrl)[0]);
 }
+
+/**
+ * curl of the smoke check, prints "<http code> <curl exit>" (`; echo` - run() throws on a non-zero exit
+ * and the exit code of curl is what tells the cases apart). $legacyHeaders = the preprod through
+ * X-Forwarded-Port: 4434 on NGINX_PORT; nginx of adt/recipes with the preprod port takes the header
+ * only from the edge proxy, its port 4434 (NGINX_PREPROD_PORT) serves the release without it.
+ */
+function smokeCheckCurl(string $url, string $host, bool $legacyHeaders): string
+{
+	return 'curl -s -o /dev/null -w "%{http_code}" --connect-timeout 10 --max-time 60'
+		. ' -H ' . escapeshellarg('Host: ' . $host)
+		. ($legacyHeaders ? ' -H "X-Forwarded-Port: 4434" -H "X-Forwarded-Proto: https"' : '')
+		. ' ' . escapeshellarg($url) . '; echo " $?"';
+}
