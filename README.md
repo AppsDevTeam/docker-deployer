@@ -204,7 +204,8 @@ Makefile targets:
 
 | Target | Where | |
 |---|---|---|
-| `secrets-decrypt SECRETS_STAGE=<stage>`, `_env STAGE=<stage>` | root | decrypt and assemble `.env` files in the temp clone |
+| `_env STAGE=<stage>` | root | assemble `.env` files in the temp clone. The recipe decrypts the deployed stage before (`sops`, every `config/**/.env.<stage>` with `sops_mac`) and the encrypted JSON of `config/project` into `project/` after - adt/make >= 2.0 does not decrypt |
+| `secrets-decrypt-after` | root | optional project hook (other encrypted files), run with `SECRETS_STAGE=<stage>` after the decryption |
 | `_prepare` | `project/` | `checkout` without migrations (clear, install, build); run with `CHECK_EXTENSIONS=0` |
 | `check-extensions` | `project/` | in `deploy:build` in the preprod copy (`CHECK_EXTENSIONS_PHP`, adt/make >= 1.9.5) and in `deploy:publish` after `dupd up`, before the symlink: the new runtime has every `ext-*` of the release |
 | `migrations` | `project/` | `MIGRATIONS_DRY_RUN=1` prints the plan and a `MIGRATIONS_PENDING` line, `MIGRATIONS_AUTO_CONFIRM=1` runs them; empty target without a DB |

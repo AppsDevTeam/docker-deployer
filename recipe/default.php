@@ -303,12 +303,21 @@ task('deploy:temp_release_clone', function () {
 
 	cd('{{deploy_path_temp}}');
 
-	// SECRETS_STAGE limits decryption to the deployed stage - a broken or undecryptable .env
-	// of an unrelated stage must not fail the deploy
-	run('make secrets-decrypt SECRETS_STAGE={{stage}} SUDO="sudo -E"');
+	// Server stages are encrypted (SOPS) and adt/make >= 2.0 does not decrypt - the deploy does. Only
+	// the deployed stage: a broken or undecryptable .env of an unrelated stage must not fail the deploy.
+	// The project hook secrets-decrypt-after (other encrypted files) runs as with `make secrets-decrypt`.
+	// STAGE on every make call: the clone has no .env yet and the makefile of the project would take
+	// the server for a developer machine
+	run('find config -type f -name "*.env.{{stage}}" -exec grep -l sops_mac {} + | while read -r f; do echo "Decrypting $f"; sudo -E sops decrypt --input-type dotenv --output-type dotenv -i "$f" || exit 1; done');
+	if (test('make -n secrets-decrypt-after STAGE={{stage}} >/dev/null 2>&1')) {
+		run('make secrets-decrypt-after STAGE={{stage}} SECRETS_STAGE={{stage}} SUDO="sudo -E"');
+	}
 
 	// Assembles docker/.env and project/.env from the templates in config/
 	run('make _env STAGE={{stage}} SUDO="sudo -E"');
+
+	// Encrypted JSON in config/project next to the other configs in project/ (adt/make < 2.0 did it in _env)
+	run('if [ -d config/project ]; then find config/project -type f -name "*.json" -exec grep -l \'"sops"\' {} + | while read -r src; do dest="{{project_folder}}/${src#config/project/}"; (umask 077; sudo -E sops decrypt "$src" > "$dest.tmp") && mv -f "$dest.tmp" "$dest" || { rm -f "$dest.tmp"; echo "Cannot decrypt $src" >&2; exit 1; }; done; fi');
 
 	run("rsync -a --delete {{project_folder}}/ $releasePathOriginal/");
 
