@@ -899,10 +899,11 @@ task('deploy:publish_check', function () {
 // opcache.validate_timestamps=0 it kept the half-written autoloader (Class "Nette\Neon\Neon" not
 // found, 500 on every request; kb main, 30.11.2026). The reset in _prepare runs before the install,
 // later releases get new paths and their own opcache keys. Before app:publish_done, which removes
-// the placeholder mark.
+// the placeholder mark. deploy:symlink has already moved the release symlink to current, so
+// release_path does not exist any more (the first publish of akeso-cms failed on it, 8.12.2026).
 task('app:first_publish_opcache', function () {
 	if (test('[ -f {{deploy_path}}/.dep/current_placeholder ]')) {
-		cd('{{release_path}}');
+		cd('{{deploy_path}}/current');
 		run('make _clear-opcache');
 	}
 })->hidden();
