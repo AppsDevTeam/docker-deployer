@@ -95,19 +95,17 @@ for hours or a deploy waiting for `[y/N]` keep their lock (before 1.18 a second
 deploy removed it after an hour, then the maintenance file in the middle of the
 DDL). The lock of a running or killed deploy stays - `make deploy-unlock`.
 
-After the migrations `deploy:finish` requests the preprod of every host: `curl` on
-`127.0.0.1:$NGINX_PREPROD_PORT` - port 4434 of the nginx container of adt/recipes with the preprod
-port, which always serves `release/www` through `php-next`, no header needed. Without
-`NGINX_PREPROD_PORT` the legacy way: `127.0.0.1:$NGINX_PORT` with `X-Forwarded-Port: 4434`, which the
-nginx of the sandbox and of older recipes routes to `release/www`. The recipe with the preprod port takes
-`X-Forwarded-*` only from the edge proxy (anybody could switch to the unpublished release with it), so the
-legacy way would ask the live release there: a project whose deployed nginx config listens on 4434
-without `NGINX_PREPROD_PORT` fails the deploy. On the first deploy that adds the port nothing listens on
-it yet (`dupd up` in `deploy:publish` publishes it); the running nginx from before is then checked the
-legacy way, but only when a probe file written into the release answers 200 through it - otherwise
-the deploy fails (wrong port, port missing in `ports:`). Both send `Host:` the first domain of
-`PROJECT_URL` (a comma-separated list of several, as the TLS certificate of adt/make takes it - since
-1.26, before the whole list went into the header and a multi-tenant front controller answered 404).
+After the migrations `deploy:finish` requests the preprod of every host through the edge proxy
+of that host (≥ 1.35): `curl --resolve <domain>:4434:127.0.0.1 https://<domain>:4434<path>` - the
+same way a person reaches preprod, no host port of the project (before NGINX_PORT /
+NGINX_PREPROD_PORT). nginx-proxy lets the host in (`X-App-Preprod-Allowed`, server-management-scripts),
+nginx of the project serves `release/www` on `php-next`. First a file written into the release must
+come back through that port, otherwise the check would silently ask the live release (a domain that is
+not a `VIRTUAL_HOST`, nginx of the project not trusting the proxy). A 403 with `X-App-Preprod-Denied`
+(adt/configurator ≥ 7.13 refusing the host) fails the deploy. `-k`: certificates of the bank zones are
+not from a public CA and the target is loopback. `Host`/SNI is the first domain of `PROJECT_URL` (a
+comma-separated list of several, as the TLS certificate of adt/make takes it - since 1.26, before the
+whole list went into the header and a multi-tenant front controller answered 404).
 It passes on 2xx, 3xx, 401 and 403 (a homepage behind a login or
 an IP allowlist still proves the release boots); any other status - 404 included, since 1.20,
 before only 5xx - fails the deploy before `deploy:pause`, so a release that fails every request
@@ -201,8 +199,6 @@ Env (`config/.env.skeleton`, `config/.env.common`, `config/.env.<stage>`, `confi
 | `DEPLOY_HOSTS` | comma-separated hosts of the stage, migrations run on the first one |
 | `DEPLOY_JUMP` | optional `ci-<repo>@<host>` for a stage behind a jump host (VMs behind a host); read by the CI component adt/ci >= 2.7, which writes `ProxyJump` for every `DEPLOY_HOSTS` entry into `~/.ssh/config` (`bin/dep` mounts it). Not used by the recipe itself |
 | `GLUSTERFS_APP_ROOT` | optional root of `data/` and `www/data/` shared by all hosts; empty = `shared/` on each host |
-| `NGINX_PORT` | host port of nginx (`127.0.0.1`): the wait for nginx after `dupd up`, the legacy smoke check of preprod |
-| `NGINX_PREPROD_PORT` | host port of the preprod port 4434 of nginx (`127.0.0.1`, adt/recipes with the preprod port): the smoke check of preprod |
 
 Makefile targets:
 
