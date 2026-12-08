@@ -8,6 +8,7 @@ require __DIR__ . '/../recipe/smoke_check.php';
 use function Deployer\smokeCheckFailure;
 use function Deployer\smokeCheckCurl;
 use function Deployer\smokeCheckHost;
+use function Deployer\smokeCheckParse;
 
 $cases = [
 	'200' => ['200', '0', null],
@@ -33,11 +34,15 @@ $cases = [
 	'reset (56)' => ['000', '56', 'curl'],
 	'200 but curl failed' => ['200', '18', 'curl'],
 	'missing exit' => ['200', '', 'curl'],
+	'403 of adt/configurator' => ['403', '0', 'denied', '1'],
+	'200 with the header anyway' => ['200', '0', 'denied', '1'],
+	'refused beats denied' => ['000', '7', 'curl', '1'],
 ];
 
 $failed = 0;
-foreach ($cases as $name => [$code, $exit, $expected]) {
-	$result = smokeCheckFailure($code, $exit);
+foreach ($cases as $name => $case) {
+	[$code, $exit, $expected, $denied] = $case + [3 => ''];
+	$result = smokeCheckFailure($code, $exit, $denied);
 	$ok = $result === $expected;
 	$failed += $ok ? 0 : 1;
 	printf("%s %-22s %s\n", $ok ? 'OK  ' : 'FAIL', $name, $result ?? '(passes)');
@@ -56,17 +61,24 @@ foreach ($hosts as $projectUrl => $expected) {
 	printf("%s %-50s %s\n", $ok ? 'OK  ' : 'FAIL', "host of $projectUrl", $result);
 }
 
-// curl of the smoke check: the preprod port without the proxy headers, the legacy way with them
+// curl of the smoke check: through the edge proxy of the host, the domain resolved to loopback
 $curls = [
-	'preprod port' => [smokeCheckCurl('http://127.0.0.1:9146/', 'a.cz', false), [
-		"-H 'Host: a.cz'", "'http://127.0.0.1:9146/'", '; echo " $?"'], ['X-Forwarded']],
-	'legacy' => [smokeCheckCurl('http://127.0.0.1:9145/login', 'a.cz', true), [
-		'-H "X-Forwarded-Port: 4434"', '-H "X-Forwarded-Proto: https"', "'http://127.0.0.1:9145/login'"], []],
+	'preprod' => [smokeCheckCurl('a.cz', '/'), [
+		"--resolve 'a.cz:4434:127.0.0.1'", "'https://a.cz:4434/'", '-k', '%header{x-app-preprod-denied}', '; echo "|$?"'], ['X-Forwarded', 'Host:']],
+	'live after dupd up' => [smokeCheckCurl('a.cz', '/login', 443, 5), [
+		"--resolve 'a.cz:443:127.0.0.1'", "'https://a.cz:443/login'", '--max-time 5'], []],
 ];
 foreach ($curls as $name => [$command, $contains, $absent]) {
 	$ok = array_filter($contains, fn($s) => !str_contains($command, $s)) === []
 		&& array_filter($absent, fn($s) => str_contains($command, $s)) === [];
 	$failed += $ok ? 0 : 1;
 	printf("%s %-50s %s\n", $ok ? 'OK  ' : 'FAIL', "curl $name", $command);
+}
+
+// output of the curl
+foreach (['403|1|0' => ['403', '1', '0'], "200||0\n" => ['200', '', '0'], '000||7' => ['000', '', '7'], '' => ['', '', '']] as $output => $expected) {
+	$ok = smokeCheckParse($output) === $expected;
+	$failed += $ok ? 0 : 1;
+	printf("%s %-50s %s\n", $ok ? 'OK  ' : 'FAIL', 'parse ' . json_encode($output), implode(',', smokeCheckParse($output)));
 }
 exit($failed ? 1 : 0);
